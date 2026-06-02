@@ -1,67 +1,77 @@
 import csv
-import time
-
-import requests
+import asyncio
+import random
+from datetime import datetime
+import httpx # Dùng thư viện async HTTP để không block luồng
 from fastapi import BackgroundTasks, FastAPI
 
-app = FastAPI(title="Node 1: Data Emitter")
+app = FastAPI(title="Node 1: Realistic Network Emitter")
 
+async def send_payload_with_jitter(client, endpoint, payload, jitter_delay):
+    if jitter_delay > 0:
+        print(f"[Network Jitter] Gói tin IMP_ID: {payload.get('ImpressionID')} bị lag mạng {jitter_delay}s...")
+        await asyncio.sleep(jitter_delay)
+        
+    while True:
+        try:
+            await client.post(f"http://127.0.0.1:5002/{endpoint}", json=payload, timeout=2.0)
+            print(f"[Sent] {endpoint.upper()} -> IMP_ID: {payload.get('ImpressionID')} lúc {payload['Timestamp']}")
+            break
+        except Exception as e:
+            print(f"[ERROR] Node 2 gặp lỗi! Giữ lại gói {endpoint.upper()} -> IMP_ID: {payload.get('ImpressionID')}")
+            await asyncio.sleep(2.0)
 
-def stream_csv_data():
-    print("[Emitter] Bắt đầu đọc file CSV và phát luồng dữ liệu...")
+async def stream_interleaved_data():
+    print("[Emitter] Bắt đầu gộp và phát luồng (Simulating Network Delay)...")
+    combined_stream = []
 
-    # 1. Đọc và đẩy toàn bộ dữ liệu từ Ad_Impressions.csv trước
     with open("Ad_Impressions.csv", mode="r", encoding="utf-8") as f:
-        reader = csv.DictReader(f)
-        for row in reader:
-            payload = {
-                "ImpressionID": row["ImpressionID"],
-                "UserID": row["UserID"],
-                "AdID": row["AdID"],
-                "Timestamp": row["Timestamp"],
-            }
-            try:
-                # Bắn dữ liệu (Push) qua HTTP POST tới Node 2
-                requests.post("http://127.0.0.1:5002/impression", json=payload)
-            except Exception as e:
-                print(f"Lỗi kết nối tới Node 2 khi gửi Impression: {e}")
+        for row in csv.DictReader(f):
+            combined_stream.append({
+                "type": "impression",
+                "Timestamp_obj": datetime.strptime(row["Timestamp"], "%Y-%m-%d %H:%M:%S"),
+                "payload": row
+            })
 
-            # Tạm dừng 0.2 giây giữa mỗi lần bắn để mô phỏng dòng chảy thời gian thực (Streaming)
-            time.sleep(0.2)
-
-    print("[Emitter] Đã phát xong luồng Ad_Impressions. Tiếp tục phát Ad_Clicks...")
-
-    # 2. Đọc và đẩy dữ liệu từ Ad_Clicks.csv
     with open("Ad_Clicks.csv", mode="r", encoding="utf-8") as f:
-        reader = csv.DictReader(f)
-        for row in reader:
-            payload = {
-                "ClickID": row["ClickID"],
-                "ImpressionID": row["ImpressionID"],
-                "Timestamp": row["Timestamp"],
-            }
-            try:
-                requests.post("http://127.0.0.1:5002/click", json=payload)
-            except Exception as e:
-                print(f"Lỗi kết nối tới Node 2 khi gửi Click: {e}")
+        for row in csv.DictReader(f):
+            combined_stream.append({
+                "type": "click",
+                "Timestamp_obj": datetime.strptime(row["Timestamp"], "%Y-%m-%d %H:%M:%S"),
+                "payload": row
+            })
 
-            time.sleep(0.3)  # Mô phỏng click đổ về rải rác
+    # Sort chuẩn xác theo Event-Time
+    combined_stream.sort(key=lambda x: x["Timestamp_obj"])
 
-    print("[Emitter] Hoàn thành việc phát toàn bộ luồng dữ liệu!")
+    async with httpx.AsyncClient() as client:
+        for event in combined_stream:
+            payload = event["payload"]
+            endpoint = event["type"]
+            
+            # Cố tình làm trễ ngẫu nhiên 15% lượng Click để tạo Out-of-order data thực tế
+            jitter_delay = 0
+            rand_chance = random.random()
 
+            if endpoint == "impression" and rand_chance < 0.15:
+                # KỊCH BẢN 1: Kẹt gói tin View (Lag 5-10s)
+                jitter_delay = random.randint(5, 10)
+                
+            elif endpoint == "click" and rand_chance < 0.10:
+                # KỊCH BẢN 2: Kẹt gói tin Click (Lag 2-6s)
+                jitter_delay = random.randint(2, 6)
+
+            # Kích hoạt task gửi bất đồng bộ (Fire-and-forget), không chờ đợi để mô phỏng mạng song song
+            asyncio.create_task(send_payload_with_jitter(client, endpoint, payload, jitter_delay))
+            
+            # Dòng thời gian chảy liên tục
+            await asyncio.sleep(2)
 
 @app.post("/start_stream")
 async def start_streaming(background_tasks: BackgroundTasks):
-    # Kích hoạt luồng chạy ngầm để không làm nghẽn API của Node 1
-    background_tasks.add_task(stream_csv_data)
-    return {"status": "Luồng dữ liệu đã kích hoạt thành công!"}
-
+    background_tasks.add_task(stream_interleaved_data)
+    return {"status": "Đã kích hoạt luồng dữ liệu!"}
 
 if __name__ == "__main__":
     import uvicorn
-
-    # Chạy trạm phát trên cổng 5001
-    uvicorn.run(app, host="127.0.0.1", port=5001)
-    # uvicorn.run(
-    #     "node1_emitter:app", host="127.0.0.1", port=5001, reload=False, workers=1
-    # )
+    uvicorn.run("node1_emitter:app", host="127.0.0.1", port=5001, reload=False)
