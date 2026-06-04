@@ -6,17 +6,19 @@ import os
 import httpx # Dùng thư viện async HTTP để không block luồng
 from fastapi import BackgroundTasks, FastAPI
 
-NODE2_URL = os.getenv("NODE2_URL", "http://127.0.0.1:5002")
+NODE2_NODES = os.getenv("NODE2_NODES", "http://127.0.0.1:5002").split(",")
+NODE_COUNT = len(NODE2_NODES) 
+
 app = FastAPI(title="Node 1: Realistic Network Emitter")
 
-async def send_payload_with_jitter(client, endpoint, payload, jitter_delay):
+async def send_payload_with_jitter(client, target_url, endpoint, payload, jitter_delay):
     if jitter_delay > 0:
         print(f"[Network Jitter] Gói tin IMP_ID: {payload.get('ImpressionID')} bị lag mạng {jitter_delay}s...")
         await asyncio.sleep(jitter_delay)
         
     while True:
         try:
-            await client.post(f"{NODE2_URL}/{endpoint}", json=payload, timeout=2.0)
+            await client.post(f"{target_url}/{endpoint}", json=payload, timeout=2.0)
             print(f"[Sent] {endpoint.upper()} -> IMP_ID: {payload.get('ImpressionID')} lúc {payload['Timestamp']}")
             break
         except Exception as e:
@@ -50,6 +52,11 @@ async def stream_interleaved_data():
         for event in combined_stream:
             payload = event["payload"]
             endpoint = event["type"]
+
+            imp_id = payload.get("ImpressionID")
+            # Dùng abs() để tránh số âm trong Python, % NODE_COUNT để tìm vị trí Node
+            node_index = abs(hash(imp_id)) % NODE_COUNT 
+            target_url = NODE2_NODES[node_index]
             
             # Cố tình làm trễ ngẫu nhiên vài lượng Click để tạo Out-of-order data thực tế
             jitter_delay = 0
@@ -64,7 +71,7 @@ async def stream_interleaved_data():
                 jitter_delay = random.randint(2, 6)
 
             # Kích hoạt task gửi bất đồng bộ (Fire-and-forget), không chờ đợi để mô phỏng mạng song song
-            asyncio.create_task(send_payload_with_jitter(client, endpoint, payload, jitter_delay))
+            asyncio.create_task(send_payload_with_jitter(client, target_url, endpoint, payload, jitter_delay))
             
             # Dòng thời gian chảy liên tục
             await asyncio.sleep(1)

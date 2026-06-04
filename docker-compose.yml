@@ -19,7 +19,7 @@ services:
       - "${NODE1_HOST_PORT}:5001"
     command: uvicorn node1_emitter:app --host 0.0.0.0 --port 5001
     environment:
-      - NODE2_URL=http://node2_processor:5002
+      - NODE2_NODES=http://node2_processor:5002
       - PYTHONUNBUFFERED=1
     volumes:
       - .:/app
