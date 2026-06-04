@@ -1,0 +1,49 @@
+services:
+  node2_processor:
+    build: .
+    container_name: node2_processor
+    ports:
+      - "${NODE2_HOST_PORT}:5002"
+    command: uvicorn node2_processor:app --host 0.0.0.0 --port 5002 --no-access-log
+    environment:
+      - ENABLE_CHECKPOINT_RECOVERY=${ENABLE_CHECKPOINT_RECOVERY}
+      - PYTHONUNBUFFERED=1
+    restart: always
+    volumes:
+      - .:/app
+
+  node1_emitter:
+    build: .
+    container_name: node1_emitter
+    ports:
+      - "${NODE1_HOST_PORT}:5001"
+    command: uvicorn node1_emitter:app --host 0.0.0.0 --port 5001
+    environment:
+      - NODE2_URL=http://node2_processor:5002
+      - PYTHONUNBUFFERED=1
+    volumes:
+      - .:/app
+    depends_on:
+      - node2_processor
+
+  node3_dashboard:
+    build: .
+    container_name: node3_dashboard
+    ports:
+      - "${NODE3_HOST_PORT}:8501"
+    command: streamlit run node3_dashboard.py --server.port 8501 --server.address 0.0.0.0
+    environment:
+      - NODE2_URL=http://node2_processor:5002
+      - PYTHONUNBUFFERED=1
+    volumes:
+      - .:/app
+    depends_on:
+      - node2_processor
+      
+  log_viewer:
+    image: amir20/dozzle:latest
+    container_name: log_viewer
+    ports:
+      - "8888:8080"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
