@@ -2,9 +2,11 @@ import csv
 import asyncio
 import random
 from datetime import datetime
+import os
 import httpx # Dùng thư viện async HTTP để không block luồng
 from fastapi import BackgroundTasks, FastAPI
 
+NODE2_URL = os.getenv("NODE2_URL", "http://127.0.0.1:5002")
 app = FastAPI(title="Node 1: Realistic Network Emitter")
 
 async def send_payload_with_jitter(client, endpoint, payload, jitter_delay):
@@ -14,7 +16,7 @@ async def send_payload_with_jitter(client, endpoint, payload, jitter_delay):
         
     while True:
         try:
-            await client.post(f"http://127.0.0.1:5002/{endpoint}", json=payload, timeout=2.0)
+            await client.post(f"{NODE2_URL}/{endpoint}", json=payload, timeout=2.0)
             print(f"[Sent] {endpoint.upper()} -> IMP_ID: {payload.get('ImpressionID')} lúc {payload['Timestamp']}")
             break
         except Exception as e:
@@ -49,7 +51,7 @@ async def stream_interleaved_data():
             payload = event["payload"]
             endpoint = event["type"]
             
-            # Cố tình làm trễ ngẫu nhiên 15% lượng Click để tạo Out-of-order data thực tế
+            # Cố tình làm trễ ngẫu nhiên vài lượng Click để tạo Out-of-order data thực tế
             jitter_delay = 0
             rand_chance = random.random()
 
@@ -65,11 +67,11 @@ async def stream_interleaved_data():
             asyncio.create_task(send_payload_with_jitter(client, endpoint, payload, jitter_delay))
             
             # Dòng thời gian chảy liên tục
-            await asyncio.sleep(2)
+            await asyncio.sleep(1)
 
 @app.post("/start_stream")
-async def start_streaming(background_tasks: BackgroundTasks):
-    background_tasks.add_task(stream_interleaved_data)
+async def start_streaming():
+    asyncio.create_task(stream_interleaved_data())
     return {"status": "Đã kích hoạt luồng dữ liệu!"}
 
 if __name__ == "__main__":
